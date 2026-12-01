@@ -3,7 +3,7 @@
 # No function here prompts for, accepts or logs a PIN or password.
 
 $script:ManifestValidityDays = 30
-$script:ManifestMaxValidityDays = 45
+$script:ManifestMaxValidityDays = 181
 $script:ManifestSequenceMaxLeadMilliseconds = 24L * 60 * 60 * 1000
 $script:ManifestFieldCount = 14
 

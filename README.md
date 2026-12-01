@@ -304,7 +304,7 @@ Lab olmayan yayın derlemeleri `-p:ExcludeUpdateCampaignCode=true` ile test kamp
 
 #### Manifest süresini yenileme (yeniden derleme yok)
 
-Yayınlanmış v2 manifest 30 gün geçerlidir. Süreyi uzatmak için aynı manifest yeniden imzalanır; sürüm, kanal, MSI adresi, sha256 ve uzunluk değişmez, `sequence` yükselir, `released_at_utc` şimdi olur, `expires_at_utc` 30 gün sonrasına gider. Bu sürümü kurmuş ajanlar yeniden kurmaz. Bu sürümün kurulumu başarısız olup geri dönen ajanlar daha yüksek `sequence` ile aynı MSI'ı yeniden dener; betik bu yüzden `-AllowFailedAgentsToRetry` ister. Önce bu sürümün başarısız kurulumlarına bakın; geri alınması gereken bir sürüm yeniden imzalanmaz.
+Yayınlanmış v2 manifest 30 gün geçerlidir; ajan ve imza betikleri en çok 181 günlük süreyi kabul eder. Süreyi uzatmak için aynı manifest yeniden imzalanır; sürüm, kanal, MSI adresi, sha256 ve uzunluk değişmez, `sequence` yükselir, `released_at_utc` şimdi olur, `expires_at_utc` 30 gün sonrasına gider. Bu sürümü kurmuş ajanlar yeniden kurmaz. Bu sürümün kurulumu başarısız olup geri dönen ajanlar daha yüksek `sequence` ile aynı MSI'ı yeniden dener; betik bu yüzden `-AllowFailedAgentsToRetry` ister. Önce bu sürümün başarısız kurulumlarına bakın; geri alınması gereken bir sürüm yeniden imzalanmaz.
 
 ```powershell
 pwsh scripts/resign-agent-update-manifest.ps1 -ManifestPath <yayındaki>.update-manifest.v2.json -PublicKeyFile <gömülü-manifest-anahtarı>.pem `

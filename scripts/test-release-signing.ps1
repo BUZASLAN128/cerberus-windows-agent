@@ -147,8 +147,9 @@ try {
   Check "sequence at the ceiling is accepted" { Assert-ManifestSequenceInRange ($nowMs + 24L * 3600 * 1000 - 5000); $true }
   Check "sequence beyond the ceiling is rejected" { Throws { Assert-ManifestSequenceInRange ($nowMs + 24L * 3600 * 1000 + 5000) } "24 hours" }
   Check "non-positive sequence is rejected" { Throws { Assert-ManifestSequenceInRange 0 } "positive" }
-  Check "45 day window is accepted" { $t = [DateTimeOffset]::UtcNow; Assert-ManifestValidityWindow $t $t.AddDays(45); $true }
-  Check "45 day window plus one tick is rejected" { $t = [DateTimeOffset]::UtcNow; Throws { Assert-ManifestValidityWindow $t $t.AddDays(45).AddTicks(1) } "exceeds" }
+  Check "180 day window is accepted" { $t = [DateTimeOffset]::UtcNow; Assert-ManifestValidityWindow $t $t.AddDays(180); $true }
+  Check "181 day window is accepted" { $t = [DateTimeOffset]::UtcNow; Assert-ManifestValidityWindow $t $t.AddDays(181); $true }
+  Check "181 day window plus one tick is rejected" { $t = [DateTimeOffset]::UtcNow; Throws { Assert-ManifestValidityWindow $t $t.AddDays(181).AddTicks(1) } "exceeds" }
 
   # Manifest signing with an in-memory key, verified by the agent's own validator
   $now = [DateTimeOffset]::UtcNow
@@ -179,8 +180,8 @@ try {
   Check "agent verifier refuses an expected payload that differs only in case" {
     Throws { Assert-ManifestAcceptedByAgentVerifier -ManifestJson $json -PublicKeyPems @($pemB) -Channel stable -ArtifactPrefixes @($prefix) -ExpectedCanonicalPayload ($canonical -replace "Cerberus Agent Release", "cerberus agent release") } "does not match the signed payload"
   }
-  Check "agent verifier rejects a 46 day window" {
-    $long = New-Canonical $now.AddDays(46)
+  Check "agent verifier rejects a 182 day window" {
+    $long = New-Canonical $now.AddDays(182)
     $longJson = ConvertTo-ManifestJson $long (Sign-ManifestPayloadWithCertificate -CanonicalPayload $long -Certificate $certB)
     Throws { Assert-ManifestAcceptedByAgentVerifier -ManifestJson $longJson -PublicKeyPems @($pemB) -Channel stable -ArtifactPrefixes @($prefix) -ExpectedCanonicalPayload $long } "validity window"
   }
