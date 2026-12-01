@@ -9,9 +9,9 @@ public sealed class AgentUpdateCeilingTests
     private static readonly string[] Prefixes = { "https://releases.cerberus.local/" };
 
     [Fact]
-    public void MaxV2ValidityWindow_IsFortyFiveDaysAndCoversReleaseToolingAndPublishedWindow()
+    public void MaxV2ValidityWindow_Is181DaysAndCoversReleaseToolingAndPublishedWindow()
     {
-        Assert.Equal(TimeSpan.FromDays(45), AgentUpdateManifestValidator.MaxV2ValidityWindow);
+        Assert.Equal(TimeSpan.FromDays(181), AgentUpdateManifestValidator.MaxV2ValidityWindow);
         // build-agent-public-release.ps1 writes AddDays(30); published dev manifests 0.2.144/0.2.145 span the same 30 days.
         var published = DateTimeOffset.Parse("2026-10-08T21:36:10Z") - DateTimeOffset.Parse("2026-09-08T21:36:10Z");
         Assert.Equal(TimeSpan.FromDays(30), published);
@@ -20,9 +20,10 @@ public sealed class AgentUpdateCeilingTests
 
     [Theory]
     [InlineData(30, 0, true)]
-    [InlineData(45, 0, true)]
-    [InlineData(45, 1, false)]
-    [InlineData(46, 0, false)]
+    [InlineData(180, 0, true)]
+    [InlineData(181, 0, true)]
+    [InlineData(181, 1, false)]
+    [InlineData(182, 0, false)]
     public void ValidateV2_EnforcesValidityWindowAtTheBoundary(int days, int extraTicks, bool accepted)
     {
         using var rsa = RSA.Create(2048);

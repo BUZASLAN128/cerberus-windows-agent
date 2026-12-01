@@ -34,8 +34,8 @@ public sealed record AgentUpdateManifest(
 
 public static class AgentUpdateManifestValidator
 {
-    /// <summary>Largest accepted expires_at - released_at for v2 manifests. Release tooling writes 30 days.</summary>
-    public static readonly TimeSpan MaxV2ValidityWindow = TimeSpan.FromDays(45);
+    /// <summary>Largest accepted expires_at - released_at for v2 manifests: 180 days plus one day of margin. Release tooling writes 30 days.</summary>
+    public static readonly TimeSpan MaxV2ValidityWindow = TimeSpan.FromDays(181);
 
     private static readonly Regex Sha256Regex = new("^[a-fA-F0-9]{64}$", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
