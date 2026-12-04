@@ -315,6 +315,12 @@ internal static partial class ServiceMode
         var updateCoordinator = BuildUpdateCoordinator(updateHttp, log, updateStateStore);
         var wakeupSignal = new AgentWakeupSignal();
         await using var wakeupClient = new AgentWakeupClient(api, wakeupSignal, log);
+        var telemetryProvider = secondary
+            ? new WindowsTelemetryCollector(WindowsTelemetrySectionCatalog.CreateSignedFacts(), signedFacts: true)
+            : new WindowsTelemetryCollector(publishServiceObservation: true);
+#if CERBERUS_SERVER_PROFILE
+        var sessionWatch = new SessionWatcher(api, metadata, telemetryProvider, lifecycleState, signedState, log);
+#endif
         var loop = new HeartbeatLoop(
             api,
             dispatcher,
@@ -338,9 +344,10 @@ internal static partial class ServiceMode
                 quiesce: quiesce,
                 managedAccounts: managedAccounts,
                 signedStateOnly: secondary),
-            telemetryProvider: secondary
-                ? new WindowsTelemetryCollector(WindowsTelemetrySectionCatalog.CreateSignedFacts(), signedFacts: true)
-                : new WindowsTelemetryCollector(publishServiceObservation: true),
+            telemetryProvider: telemetryProvider,
+#if CERBERUS_SERVER_PROFILE
+            sessionWatch: sessionWatch,
+#endif
             telemetryBuffer: telemetryBuffer,
             log: log,
             backoffResetRequested: HeartbeatBackoffResetSignal.ConsumeDefaultAsync,
@@ -360,6 +367,7 @@ internal static partial class ServiceMode
 
 #if CERBERUS_SERVER_PROFILE
         var diagnosticSchedulerTask = Task.CompletedTask;
+        var sessionWatchTask = sessionWatch.RunAsync(serviceCts.Token);
 #else
         var diagnosticSchedulerTask = secondary ? Task.CompletedTask : new DiagnosticBundleScheduler(diagnosticUploader, log).RunAsync(serviceCts.Token);
 #endif
@@ -373,6 +381,9 @@ internal static partial class ServiceMode
         finally
         {
             serviceCts.Cancel();
+#if CERBERUS_SERVER_PROFILE
+            await sessionWatchTask.ConfigureAwait(false);
+#endif
             await resourceSamplerTask.ConfigureAwait(false);
             try
             {

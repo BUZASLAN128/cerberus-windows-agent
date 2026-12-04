@@ -19,10 +19,24 @@ public sealed partial class AgentApiClient
     public Task<AgentIngestAckResponse> SubmitSnapshotAsync(AgentSnapshotRequest body, CancellationToken ct) =>
         SubmitPreparedSnapshotAsync(body, isReplay: false, retryTransient: true, ct);
 
-    private Task<AgentIngestAckResponse> SubmitPreparedSnapshotAsync(AgentSnapshotRequest body,
-        bool isReplay, bool retryTransient, CancellationToken ct)
+    // Sessions are sampled again on the next change; never retry or buffer this upload.
+    public Task<AgentIngestAckResponse> SubmitSessionWatchSnapshotAsync(AgentSnapshotRequest body, CancellationToken ct)
     {
-        string PrepareJson() => JsonSerializer.Serialize(AgentSnapshotFactory.ForSections(body, SnapshotSections), JsonOpts);
+        if (body.Sections.Count != 1 || !body.Sections.ContainsKey("sessions"))
+            throw new ArgumentException("Session watch snapshot must contain only sessions.", nameof(body));
+        return SubmitPreparedSnapshotAsync(body, isReplay: false, retryTransient: false, ct, isSessionWatch: true);
+    }
+
+    private Task<AgentIngestAckResponse> SubmitPreparedSnapshotAsync(AgentSnapshotRequest body,
+        bool isReplay, bool retryTransient, CancellationToken ct, bool isSessionWatch = false)
+    {
+        string PrepareJson()
+        {
+            var selected = AgentSnapshotFactory.ForSections(body, SnapshotSections);
+            if (isSessionWatch && !selected.Sections.ContainsKey("sessions"))
+                throw new InvalidOperationException("Session watch section is not accepted by the backend.");
+            return JsonSerializer.Serialize(selected, JsonOpts);
+        }
         string FitJson(string candidate)
         {
             var snapshot = JsonSerializer.Deserialize<AgentSnapshotRequest>(candidate, JsonOpts)
@@ -30,6 +44,7 @@ public sealed partial class AgentApiClient
             return JsonSerializer.Serialize(AgentSnapshotFactory.Fit(snapshot, SnapshotByteLimit), JsonOpts);
         }
         return SubmitIngestJsonAsync("snapshot", PrepareJson(), retryTransient, ct, PrepareJson,
-            isReplay ? null : _snapshotPrivacyRedacted, FitJson);
+            isReplay || isSessionWatch ? null : _snapshotPrivacyRedacted, FitJson,
+            affectSnapshotPolicy: !isSessionWatch);
     }
 }

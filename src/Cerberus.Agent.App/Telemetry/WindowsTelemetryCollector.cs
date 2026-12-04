@@ -1,6 +1,7 @@
 using Cerberus.Agent.Core;
 using Cerberus.Agent.App.Telemetry.Sections;
 using Cerberus.Agent.App.Telemetry.Sections.FailedLogons;
+using System.Text.Json;
 
 namespace Cerberus.Agent.App.Telemetry;
 
@@ -10,6 +11,9 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
     private IReadOnlyList<IAgentTelemetrySnapshotTrigger> _snapshotTriggers = Array.Empty<IAgentTelemetrySnapshotTrigger>();
     private IReadOnlySet<string> _acceptedSections = null!;
     private readonly bool _signedFacts;
+    private readonly object _sessionsLock = new();
+    private JsonElement? _lastLicensing;
+    private JsonElement? _lastPosture;
 
     public WindowsTelemetryCollector()
         : this(WindowsTelemetrySectionCatalog.CreateDefault(publishServiceObservation: false))
@@ -66,11 +70,40 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
             payload[section.SectionName] = await TelemetrySectionCapture
                 .CaptureAsync(section, context, ct)
                 .ConfigureAwait(false);
+            if (section.SectionName == "sessions")
+                CacheSessionDetails(payload["sessions"]);
         }
 
         // Only a failed_logons object that is in this snapshot can have its window committed after the upload.
         FailedLogonSection.KeepPendingIfReported(payload.GetValueOrDefault("security"));
         return AgentSnapshotFactory.Create(metadata, DateTimeOffset.UtcNow, payload, _signedFacts,
             AgentTelemetryLimits.SnapshotBytesFor(lastHeartbeat?.SnapshotMaxBytes));
+    }
+
+    internal void CacheSessionDetails(object? section)
+    {
+        var captured = JsonSerializer.SerializeToElement(section);
+        if (captured.ValueKind != JsonValueKind.Object ||
+            !captured.TryGetProperty("rds_licensing", out var licensing) ||
+            !captured.TryGetProperty("rdp_posture", out var posture)) return;
+        lock (_sessionsLock)
+        {
+            _lastLicensing = licensing.Clone();
+            _lastPosture = posture.Clone();
+        }
+    }
+
+    internal object ReadLightSessions(CancellationToken ct, IReadOnlyList<SessionsTelemetrySectionCollector.RawSession>? raw = null)
+    {
+        var section = JsonSerializer.SerializeToElement(SessionsTelemetrySectionCollector.Build(raw ?? SessionsNative.Read(ct)));
+        var payload = section.EnumerateObject()
+            .Where(p => p.Name is not ("rds_licensing" or "rdp_posture"))
+            .ToDictionary(p => p.Name, p => (object?)p.Value.Clone(), StringComparer.Ordinal);
+        lock (_sessionsLock)
+        {
+            if (_lastLicensing is { } licensing) payload["rds_licensing"] = licensing;
+            if (_lastPosture is { } posture) payload["rdp_posture"] = posture;
+        }
+        return payload;
     }
 }

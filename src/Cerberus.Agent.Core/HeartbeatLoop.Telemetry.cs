@@ -29,6 +29,7 @@ public sealed partial class HeartbeatLoop
         try
         {
             await _api.SubmitSnapshotAsync(snapshot, ct).ConfigureAwait(false);
+            _sessionWatch?.FullSnapshotSubmitted();
             return true;
         }
         catch (Exception ex)
@@ -117,6 +118,8 @@ public sealed partial class HeartbeatLoop
             try
             {
                 await _api.SubmitOfflineTelemetryAsync(record, ct).ConfigureAwait(false);
+                if (record.Kind == OfflineTelemetryKinds.Snapshot)
+                    _sessionWatch?.BufferedSnapshotReplayed();
                 flushed.Add(record.Id);
             }
             catch (Exception ex)

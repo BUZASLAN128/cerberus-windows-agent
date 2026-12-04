@@ -16,6 +16,7 @@ public sealed partial class HeartbeatLoop
     private readonly AgentBuildMetadata _metadata;
     private readonly HeartbeatResponseHandler? _responseHandler;
     private readonly IAgentTelemetryProvider? _telemetryProvider;
+    private readonly IAgentSessionWatch? _sessionWatch;
     private readonly OfflineTelemetryBuffer? _telemetryBuffer;
     private readonly IHeartbeatCommandProcessor _commandProcessor;
     private readonly AgentTimingPolicy _timing;
@@ -71,7 +72,8 @@ public sealed partial class HeartbeatLoop
         AgentSignedStateStore? signedState = null,
         bool supportsUpdateInstall = false,
         TimeProvider? timeProvider = null,
-        Func<double>? retryJitter = null)
+        Func<double>? retryJitter = null,
+        IAgentSessionWatch? sessionWatch = null)
     {
         _timing = timingPolicy ?? AgentTimingPolicy.Current;
         _time = timeProvider ?? TimeProvider.System;
@@ -98,6 +100,7 @@ public sealed partial class HeartbeatLoop
         _buildChannel = _metadata.BuildChannel;
         _responseHandler = responseHandler;
         _telemetryProvider = telemetryProvider;
+        _sessionWatch = sessionWatch;
         if (telemetryProvider is not null) _api.SetSnapshotPrivacyRedacted(telemetryProvider.SnapshotPrivacyRedacted);
         _telemetryBuffer = telemetryBuffer;
         _log = log ?? NullAgentLogger.Instance;
@@ -152,6 +155,8 @@ public sealed partial class HeartbeatLoop
         {
             try
             {
+                if (_signedState?.RecoveryControlOnly == true)
+                    _sessionWatch?.SuspendForRecovery();
                 if (!await WaitForLifecycleGateAsync(ct).ConfigureAwait(false))
                     return;
 
@@ -209,6 +214,7 @@ public sealed partial class HeartbeatLoop
                     _signedState!.SetRecoverySourceSupported(hb.SignedStateRecovery == true);
                     if (hb.SignedStateRecovery == true || _signedState.HasPendingControl)
                     {
+                        _sessionWatch?.SuspendForRecovery();
                         if (!await WaitForLifecycleGateAsync(ct).ConfigureAwait(false)) return;
                         if (_wakeupClient is not null) await _wakeupClient.StopAsync(ct).ConfigureAwait(false);
                         // No unsigned update, manifest, lease, telemetry or business command during recovery.
@@ -233,6 +239,11 @@ public sealed partial class HeartbeatLoop
 
                 if (!await WaitForLifecycleGateAsync(ct).ConfigureAwait(false))
                     return;
+
+                if (_signedState?.RecoveryControlOnly == true)
+                    _sessionWatch?.SuspendForRecovery();
+                else if (control == HeartbeatControlAction.Continue)
+                    _sessionWatch?.Configure(hb);
 
 #if !CERBERUS_SERVER_PROFILE
                 if (!_signedStateOnly && string.Equals(hb.VersionPolicy?.Decision, "upgrade_required", StringComparison.Ordinal))
