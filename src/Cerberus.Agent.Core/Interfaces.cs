@@ -74,6 +74,14 @@ public interface IAgentTelemetrySnapshotTrigger
     void MarkSnapshotSubmitted();
 }
 
+public interface IAgentSessionWatch
+{
+    void Configure(HeartbeatResponse response);
+    void SuspendForRecovery();
+    void FullSnapshotSubmitted(AgentSnapshotRequest snapshot);
+    void BufferedSnapshotReplayed();
+}
+
 public interface IAgentUpdateCoordinator
 {
     Task HandleUpdateAsync(HeartbeatResponse response, CancellationToken ct);

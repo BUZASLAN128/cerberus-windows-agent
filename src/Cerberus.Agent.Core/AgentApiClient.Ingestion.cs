@@ -22,7 +22,9 @@ public sealed partial class AgentApiClient
         CancellationToken ct,
         Func<string>? jsonFactory = null,
         Action? onPrivacyRedacted = null,
-        Func<string, string>? prepareAfterPrivacy = null)
+        Func<string, string>? prepareAfterPrivacy = null,
+        bool affectSnapshotPolicy = true,
+        Func<bool>? watcherRequestAllowed = null)
     {
         await EnsureAutomaticNetworkAllowedAsync(ct).ConfigureAwait(false);
         if (endpoint != "snapshot") AgentTelemetryLimits.ThrowIfJsonTooLarge(json, AgentTelemetryLimits.MaxJsonBytes);
@@ -44,13 +46,13 @@ public sealed partial class AgentApiClient
                 json,
                 ct,
                 HttpCompletionOption.ResponseHeadersRead, jsonFactory: jsonFactory, onPrivacyRedacted: onPrivacyRedacted,
-                prepareAfterPrivacy: PrepareBody).ConfigureAwait(false);
-            if (endpoint == "snapshot" && resp.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+                prepareAfterPrivacy: PrepareBody, watcherRequestAllowed: watcherRequestAllowed).ConfigureAwait(false);
+            if (affectSnapshotPolicy && endpoint == "snapshot" && resp.StatusCode == HttpStatusCode.RequestEntityTooLarge)
             {
                 _snapshotRejectedAsTooLarge = true;
                 _snapshotByteLimit = Math.Min(SnapshotByteLimit, AgentTelemetryLimits.MaxJsonBytes);
             }
-            if (endpoint == "snapshot" && resp.StatusCode == HttpStatusCode.UnprocessableEntity)
+            if (affectSnapshotPolicy && endpoint == "snapshot" && resp.StatusCode == HttpStatusCode.UnprocessableEntity)
             {
                 _snapshotSectionsRejected = true;
                 _snapshotSections = AgentSnapshotFactory.SnapshotSectionsFor(null, _secondarySnapshot);
