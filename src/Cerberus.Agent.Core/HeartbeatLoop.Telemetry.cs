@@ -29,7 +29,7 @@ public sealed partial class HeartbeatLoop
         try
         {
             await _api.SubmitSnapshotAsync(snapshot, ct).ConfigureAwait(false);
-            _sessionWatch?.FullSnapshotSubmitted();
+            _sessionWatch?.FullSnapshotSubmitted(snapshot);
             return true;
         }
         catch (Exception ex)

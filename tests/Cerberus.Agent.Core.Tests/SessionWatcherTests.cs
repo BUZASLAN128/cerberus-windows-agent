@@ -12,6 +12,8 @@ public sealed class SessionWatcherTests
     private static readonly DateTimeOffset Start = new(2026, 12, 4, 12, 0, 0, TimeSpan.Zero);
     private static readonly SessionsTelemetrySectionCollector.RawSession First = new(null, "user-a", "active", "rdp", Start);
     private static readonly SessionsTelemetrySectionCollector.RawSession Second = new(null, "user-b", "disconnected", "rdp", Start);
+    private static AgentSnapshotRequest Full(object section) => AgentSnapshotFactory.Create(Metadata, Start,
+        new Dictionary<string, object?> { ["sessions"] = section });
 
     private sealed class ManualTime : TimeProvider
     {
@@ -95,7 +97,7 @@ public sealed class SessionWatcherTests
         var eligible = ServerFactJson.AdvertisedHeartbeat() with { SessionWatchSeconds = 10 };
         watcher.Configure(eligible);
         await watcher.TickAsync(default);
-        watcher.FullSnapshotSubmitted();
+        watcher.FullSnapshotSubmitted(Full(SessionsTelemetrySectionCollector.Build([First])));
         await watcher.TickAsync(default);
         Assert.Equal(1, sends);
         recovery = false;
@@ -121,7 +123,7 @@ public sealed class SessionWatcherTests
         watcher.Configure(eligible);
         await watcher.TickAsync(default);
         if (replay) watcher.BufferedSnapshotReplayed();
-        else watcher.FullSnapshotSubmitted();
+        else watcher.FullSnapshotSubmitted(Full(SessionsTelemetrySectionCollector.Build([First])));
         recovery = true;
         await watcher.TickAsync(default);
         recovery = false;
@@ -151,7 +153,7 @@ public sealed class SessionWatcherTests
         watcher.Configure(ServerFactJson.AdvertisedHeartbeat() with { SessionWatchSeconds = 10 });
         await watcher.TickAsync(default);
         Assert.Equal(1, sends);
-        watcher.FullSnapshotSubmitted();
+        watcher.FullSnapshotSubmitted(Full(baseline));
         await watcher.TickAsync(default);
         await watcher.TickAsync(default);
         Assert.Equal(2, sends);
@@ -204,6 +206,48 @@ public sealed class SessionWatcherTests
         var section = JsonSerializer.SerializeToElement(collector.ReadLightSessions(default, [First]));
         Assert.False(section.TryGetProperty("rds_licensing", out _));
         Assert.False(section.TryGetProperty("rdp_posture", out _));
+        Assert.False(collector.HasCachedSessionDetails());
+    }
+
+    [Fact]
+    public async Task ColdWatcherWaitsForSuccessfulLiveFullWithBothCachedDetails()
+    {
+        var collector = new WindowsTelemetryCollector();
+        var reads = 0;
+        var sent = new List<AgentSnapshotRequest>();
+        var watcher = new SessionWatcher(Metadata, new InMemoryAgentLifecycleStateStore(), NullAgentLogger.Instance,
+            ct => { reads++; return collector.ReadLightSessions(ct, [First]); },
+            (snapshot, _) => { sent.Add(snapshot); return Task.CompletedTask; },
+            detailsReady: collector.HasCachedSessionDetails, initiallyReady: false);
+        watcher.Configure(ServerFactJson.AdvertisedHeartbeat() with { SessionWatchSeconds = 10 });
+        await watcher.TickAsync(default);
+        watcher.BufferedSnapshotReplayed();
+        await watcher.TickAsync(default);
+        Assert.Empty(sent);
+        Assert.Equal(0, reads);
+
+        var fullSection = SessionsTelemetrySectionCollector.Build([First]);
+        collector.CacheSessionDetails(fullSection);
+        Assert.True(collector.HasCachedSessionDetails());
+        watcher.BufferedSnapshotReplayed();
+        await watcher.TickAsync(default); // Cache and replay still cannot release a cold watcher.
+        watcher.FullSnapshotSubmitted(AgentSnapshotFactory.Create(Metadata, Start, new Dictionary<string, object?>()));
+        await watcher.TickAsync(default); // A full snapshot without sessions cannot release it.
+        watcher.FullSnapshotSubmitted(Full(new { rds_licensing = new { status = "ok" } }));
+        await watcher.TickAsync(default); // Nor can one with only one session detail.
+        Assert.Empty(sent);
+        Assert.Equal(0, reads);
+
+        watcher.FullSnapshotSubmitted(Full(fullSection));
+        await watcher.TickAsync(default);
+        var snapshot = Assert.Single(sent);
+        Assert.Equal(["sessions"], snapshot.Sections.Keys);
+        var section = JsonSerializer.SerializeToElement(snapshot.Sections["sessions"]);
+        Assert.Equal(1, section.GetProperty("session_count").GetInt32());
+        Assert.Equal(JsonValueKind.Object, section.GetProperty("rds_licensing").ValueKind);
+        Assert.Equal(JsonValueKind.Object, section.GetProperty("rdp_posture").ValueKind);
+        await watcher.TickAsync(default);
+        Assert.Single(sent);
     }
 
     [Fact]
@@ -239,7 +283,7 @@ public sealed class SessionWatcherTests
         time.Advance(TimeSpan.FromMinutes(3));
         await watcher.TickAsync(default);
         Assert.Equal(1, sends);
-        watcher.FullSnapshotSubmitted();
+        watcher.FullSnapshotSubmitted(Full(SessionsTelemetrySectionCollector.Build([First, Second])));
         await watcher.TickAsync(default);
         Assert.Equal(2, sends);
     }

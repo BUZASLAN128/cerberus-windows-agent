@@ -85,12 +85,27 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
         var captured = JsonSerializer.SerializeToElement(section);
         if (captured.ValueKind != JsonValueKind.Object ||
             !captured.TryGetProperty("rds_licensing", out var licensing) ||
-            !captured.TryGetProperty("rdp_posture", out var posture)) return;
+            !captured.TryGetProperty("rdp_posture", out var posture) ||
+            licensing.ValueKind != JsonValueKind.Object || posture.ValueKind != JsonValueKind.Object) return;
         lock (_sessionsLock)
         {
             _lastLicensing = licensing.Clone();
             _lastPosture = posture.Clone();
         }
+    }
+
+    internal bool HasCachedSessionDetails()
+    {
+        lock (_sessionsLock)
+            return _lastLicensing is not null && _lastPosture is not null;
+    }
+
+    internal static bool HasSessionDetails(object? section)
+    {
+        var captured = JsonSerializer.SerializeToElement(section);
+        return captured.ValueKind == JsonValueKind.Object &&
+            captured.TryGetProperty("rds_licensing", out var licensing) && licensing.ValueKind == JsonValueKind.Object &&
+            captured.TryGetProperty("rdp_posture", out var posture) && posture.ValueKind == JsonValueKind.Object;
     }
 
     internal object ReadLightSessions(CancellationToken ct, IReadOnlyList<SessionsTelemetrySectionCollector.RawSession>? raw = null)

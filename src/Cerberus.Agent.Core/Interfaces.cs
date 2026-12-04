@@ -78,7 +78,7 @@ public interface IAgentSessionWatch
 {
     void Configure(HeartbeatResponse response);
     void SuspendForRecovery();
-    void FullSnapshotSubmitted();
+    void FullSnapshotSubmitted(AgentSnapshotRequest snapshot);
     void BufferedSnapshotReplayed();
 }
 

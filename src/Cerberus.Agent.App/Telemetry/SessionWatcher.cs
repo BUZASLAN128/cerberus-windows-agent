@@ -14,6 +14,7 @@ internal sealed class SessionWatcher : IAgentSessionWatch
     private readonly Func<CancellationToken, object> _readSessions;
     private readonly Func<AgentSnapshotRequest, CancellationToken, Task> _submit;
     private readonly Func<bool> _recoveryBarrier;
+    private readonly Func<bool> _detailsReady;
     private readonly AgentBuildMetadata _metadata;
     private readonly IAgentLifecycleStateStore _lifecycle;
     private readonly IAgentLogger _log;
@@ -26,6 +27,7 @@ internal sealed class SessionWatcher : IAgentSessionWatch
     private bool _awaitFullSnapshot;
     private bool _sendAfterSnapshot;
     private bool _recoverySuspended;
+    private bool _liveFullSnapshotReady;
     private DateTimeOffset _retryAfter;
 
     internal SessionWatcher(AgentApiClient api, AgentBuildMetadata metadata, WindowsTelemetryCollector collector,
@@ -36,6 +38,7 @@ internal sealed class SessionWatcher : IAgentSessionWatch
         _readSessions = ct => collector.ReadLightSessions(ct);
         _submit = async (snapshot, ct) => { await api.SubmitSessionWatchSnapshotAsync(snapshot, ct).ConfigureAwait(false); };
         _recoveryBarrier = () => signedState.RecoveryControlOnly;
+        _detailsReady = collector.HasCachedSessionDetails;
         _metadata = metadata;
         _lifecycle = lifecycle;
         _log = log;
@@ -45,13 +48,15 @@ internal sealed class SessionWatcher : IAgentSessionWatch
     internal SessionWatcher(AgentBuildMetadata metadata, IAgentLifecycleStateStore lifecycle, IAgentLogger log,
         Func<CancellationToken, object> readSessions,
         Func<AgentSnapshotRequest, CancellationToken, Task> submit, TimeProvider? time = null,
-        Func<bool>? recoveryBarrier = null)
+        Func<bool>? recoveryBarrier = null, Func<bool>? detailsReady = null, bool initiallyReady = true)
     {
         _sessionsAllowed = () => true;
         _snapshotByteLimit = () => AgentTelemetryLimits.MaxSnapshotBytes;
         _readSessions = readSessions;
         _submit = submit;
         _recoveryBarrier = recoveryBarrier ?? (() => false);
+        _detailsReady = detailsReady ?? (() => true);
+        _liveFullSnapshotReady = initiallyReady;
         _metadata = metadata;
         _lifecycle = lifecycle;
         _log = log;
@@ -91,12 +96,15 @@ internal sealed class SessionWatcher : IAgentSessionWatch
         }
     }
 
-    public void FullSnapshotSubmitted()
+    public void FullSnapshotSubmitted(AgentSnapshotRequest snapshot)
     {
         lock (_gate)
         {
             _sendAfterSnapshot = true;
             _awaitFullSnapshot = false;
+            if (!_liveFullSnapshotReady && snapshot.Sections.TryGetValue("sessions", out var sessions) &&
+                WindowsTelemetryCollector.HasSessionDetails(sessions) && _detailsReady())
+                _liveFullSnapshotReady = true;
         }
     }
 
@@ -144,7 +152,8 @@ internal sealed class SessionWatcher : IAgentSessionWatch
         }
         lock (_gate)
         {
-            if (_seconds == 0 || _awaitFullSnapshot || _time.GetUtcNow() < _retryAfter) return;
+            if (_seconds == 0 || !_liveFullSnapshotReady || !_detailsReady() ||
+                _awaitFullSnapshot || _time.GetUtcNow() < _retryAfter) return;
         }
         if (!_sessionsAllowed()) return;
         if (!await CanSampleAsync(ct).ConfigureAwait(false)) return;
@@ -176,7 +185,8 @@ internal sealed class SessionWatcher : IAgentSessionWatch
             {
                 var now = _time.GetUtcNow();
                 while (_sent.Count > 0 && now - _sent.Peek() >= TimeSpan.FromHours(1)) _sent.Dequeue();
-                if (_seconds == 0 || _awaitFullSnapshot || now < _retryAfter ||
+                if (_seconds == 0 || !_liveFullSnapshotReady || !_detailsReady() ||
+                    _awaitFullSnapshot || now < _retryAfter ||
                     (fingerprint == _fingerprint && !_sendAfterSnapshot) || _sent.Count >= 120) return;
                 // A failed attempt is skipped; another change or a full snapshot will cover it.
                 _fingerprint = fingerprint;
