@@ -11,7 +11,8 @@ internal sealed class SessionWatcher : IAgentSessionWatch
 {
     private readonly Func<bool> _sessionsAllowed;
     private readonly Func<int> _snapshotByteLimit;
-    private readonly Func<CancellationToken, object> _readSessions;
+    private readonly Func<CancellationToken, (object Section, long Generation)> _readSessions;
+    private readonly Func<long> _detailsGeneration;
     private readonly Func<AgentSnapshotRequest, CancellationToken, Task> _submit;
     private readonly Func<bool> _recoveryBarrier;
     private readonly Func<bool> _detailsReady;
@@ -28,6 +29,7 @@ internal sealed class SessionWatcher : IAgentSessionWatch
     private bool _sendAfterSnapshot;
     private bool _recoverySuspended;
     private bool _liveFullSnapshotReady;
+    private CancellationTokenSource? _pendingUpload;
     private DateTimeOffset _retryAfter;
 
     internal SessionWatcher(AgentApiClient api, AgentBuildMetadata metadata, WindowsTelemetryCollector collector,
@@ -35,8 +37,9 @@ internal sealed class SessionWatcher : IAgentSessionWatch
     {
         _sessionsAllowed = () => api.SnapshotSections.Contains("sessions");
         _snapshotByteLimit = () => api.SnapshotByteLimit;
-        _readSessions = ct => collector.ReadLightSessions(ct);
-        _submit = async (snapshot, ct) => { await api.SubmitSessionWatchSnapshotAsync(snapshot, ct).ConfigureAwait(false); };
+        _readSessions = ct => collector.ReadLightSessionsWithGeneration(ct);
+        _detailsGeneration = collector.SessionDetailsGeneration;
+        _submit = async (snapshot, ct) => { await api.SubmitSessionWatchSnapshotAsync(snapshot, ct, () => !_recoveryBarrier()).ConfigureAwait(false); };
         _recoveryBarrier = () => signedState.RecoveryControlOnly;
         _detailsReady = collector.HasCachedSessionDetails;
         _metadata = metadata;
@@ -48,11 +51,14 @@ internal sealed class SessionWatcher : IAgentSessionWatch
     internal SessionWatcher(AgentBuildMetadata metadata, IAgentLifecycleStateStore lifecycle, IAgentLogger log,
         Func<CancellationToken, object> readSessions,
         Func<AgentSnapshotRequest, CancellationToken, Task> submit, TimeProvider? time = null,
-        Func<bool>? recoveryBarrier = null, Func<bool>? detailsReady = null, bool initiallyReady = true)
+        Func<bool>? recoveryBarrier = null, Func<bool>? detailsReady = null, bool initiallyReady = true,
+        Func<CancellationToken, (object Section, long Generation)>? readVersioned = null,
+        Func<long>? detailsGeneration = null)
     {
         _sessionsAllowed = () => true;
         _snapshotByteLimit = () => AgentTelemetryLimits.MaxSnapshotBytes;
-        _readSessions = readSessions;
+        _readSessions = readVersioned ?? (ct => (readSessions(ct), 0));
+        _detailsGeneration = detailsGeneration ?? (() => 0);
         _submit = submit;
         _recoveryBarrier = recoveryBarrier ?? (() => false);
         _detailsReady = detailsReady ?? (() => true);
@@ -88,12 +94,17 @@ internal sealed class SessionWatcher : IAgentSessionWatch
 
     public void SuspendForRecovery()
     {
+        CancellationTokenSource? pending;
         lock (_gate)
         {
             _recoverySuspended = true;
             _seconds = 0;
+            pending = _pendingUpload;
             if (_changed.CurrentCount == 0) _changed.Release();
         }
+        // Cancellation callbacks may reenter watcher state; never invoke them under _gate.
+        try { pending?.Cancel(); }
+        catch (ObjectDisposedException) { } // The upload completed while recovery was being observed.
     }
 
     public void FullSnapshotSubmitted(AgentSnapshotRequest snapshot)
@@ -159,10 +170,11 @@ internal sealed class SessionWatcher : IAgentSessionWatch
         if (!await CanSampleAsync(ct).ConfigureAwait(false)) return;
 
         object section;
+        long sampleGeneration;
         string fingerprint;
         try
         {
-            section = _readSessions(ct);
+            (section, sampleGeneration) = _readSessions(ct);
             fingerprint = Fingerprint(section);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
@@ -175,6 +187,7 @@ internal sealed class SessionWatcher : IAgentSessionWatch
         // Recovery or lifecycle can change while WTS is being read.
         if (!await CanSampleAsync(ct).ConfigureAwait(false)) return;
 
+        using var upload = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
             var snapshot = AgentSnapshotFactory.Create(_metadata, _time.GetUtcNow(),
@@ -187,15 +200,26 @@ internal sealed class SessionWatcher : IAgentSessionWatch
                 while (_sent.Count > 0 && now - _sent.Peek() >= TimeSpan.FromHours(1)) _sent.Dequeue();
                 if (_seconds == 0 || !_liveFullSnapshotReady || !_detailsReady() ||
                     _awaitFullSnapshot || now < _retryAfter ||
+                    sampleGeneration != _detailsGeneration() ||
                     (fingerprint == _fingerprint && !_sendAfterSnapshot) || _sent.Count >= 120) return;
                 // A failed attempt is skipped; another change or a full snapshot will cover it.
                 _fingerprint = fingerprint;
                 _sendAfterSnapshot = false;
                 _sent.Enqueue(now);
+                _pendingUpload = upload;
             }
-            await _submit(snapshot, ct).ConfigureAwait(false);
+            if (_recoveryBarrier())
+            {
+                SuspendForRecovery();
+                return;
+            }
+            await _submit(snapshot, upload.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (upload.IsCancellationRequested || _recoveryBarrier())
+        {
+            if (_recoveryBarrier()) SuspendForRecovery();
+        }
         catch (AgentHttpException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests)
         {
             lock (_gate)
@@ -209,6 +233,11 @@ internal sealed class SessionWatcher : IAgentSessionWatch
         catch (Exception ex)
         {
             _log.Warn($"Session watch submit failed: {ex.GetType().Name}");
+        }
+        finally
+        {
+            lock (_gate)
+                if (ReferenceEquals(_pendingUpload, upload)) _pendingUpload = null;
         }
     }
 

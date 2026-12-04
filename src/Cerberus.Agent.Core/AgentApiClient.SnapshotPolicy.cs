@@ -20,15 +20,18 @@ public sealed partial class AgentApiClient
         SubmitPreparedSnapshotAsync(body, isReplay: false, retryTransient: true, ct);
 
     // Sessions are sampled again on the next change; never retry or buffer this upload.
-    public Task<AgentIngestAckResponse> SubmitSessionWatchSnapshotAsync(AgentSnapshotRequest body, CancellationToken ct)
+    public Task<AgentIngestAckResponse> SubmitSessionWatchSnapshotAsync(
+        AgentSnapshotRequest body, CancellationToken ct, Func<bool>? requestAllowed = null)
     {
         if (body.Sections.Count != 1 || !body.Sections.ContainsKey("sessions"))
             throw new ArgumentException("Session watch snapshot must contain only sessions.", nameof(body));
-        return SubmitPreparedSnapshotAsync(body, isReplay: false, retryTransient: false, ct, isSessionWatch: true);
+        return SubmitPreparedSnapshotAsync(body, isReplay: false, retryTransient: false, ct,
+            isSessionWatch: true, watcherRequestAllowed: requestAllowed);
     }
 
     private Task<AgentIngestAckResponse> SubmitPreparedSnapshotAsync(AgentSnapshotRequest body,
-        bool isReplay, bool retryTransient, CancellationToken ct, bool isSessionWatch = false)
+        bool isReplay, bool retryTransient, CancellationToken ct, bool isSessionWatch = false,
+        Func<bool>? watcherRequestAllowed = null)
     {
         string PrepareJson()
         {
@@ -45,6 +48,6 @@ public sealed partial class AgentApiClient
         }
         return SubmitIngestJsonAsync("snapshot", PrepareJson(), retryTransient, ct, PrepareJson,
             isReplay || isSessionWatch ? null : _snapshotPrivacyRedacted, FitJson,
-            affectSnapshotPolicy: !isSessionWatch);
+            affectSnapshotPolicy: !isSessionWatch, watcherRequestAllowed: watcherRequestAllowed);
     }
 }

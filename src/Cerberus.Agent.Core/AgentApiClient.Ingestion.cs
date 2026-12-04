@@ -23,7 +23,8 @@ public sealed partial class AgentApiClient
         Func<string>? jsonFactory = null,
         Action? onPrivacyRedacted = null,
         Func<string, string>? prepareAfterPrivacy = null,
-        bool affectSnapshotPolicy = true)
+        bool affectSnapshotPolicy = true,
+        Func<bool>? watcherRequestAllowed = null)
     {
         await EnsureAutomaticNetworkAllowedAsync(ct).ConfigureAwait(false);
         if (endpoint != "snapshot") AgentTelemetryLimits.ThrowIfJsonTooLarge(json, AgentTelemetryLimits.MaxJsonBytes);
@@ -45,7 +46,7 @@ public sealed partial class AgentApiClient
                 json,
                 ct,
                 HttpCompletionOption.ResponseHeadersRead, jsonFactory: jsonFactory, onPrivacyRedacted: onPrivacyRedacted,
-                prepareAfterPrivacy: PrepareBody).ConfigureAwait(false);
+                prepareAfterPrivacy: PrepareBody, watcherRequestAllowed: watcherRequestAllowed).ConfigureAwait(false);
             if (affectSnapshotPolicy && endpoint == "snapshot" && resp.StatusCode == HttpStatusCode.RequestEntityTooLarge)
             {
                 _snapshotRejectedAsTooLarge = true;

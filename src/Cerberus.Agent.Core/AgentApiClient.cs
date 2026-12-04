@@ -426,7 +426,8 @@ public sealed partial class AgentApiClient
         bool resourceOperation = false,
         Func<string>? jsonFactory = null,
         Action? onPrivacyRedacted = null,
-        Func<string, string>? prepareAfterPrivacy = null)
+        Func<string, string>? prepareAfterPrivacy = null,
+        Func<bool>? watcherRequestAllowed = null)
     {
         await EnsureAutomaticNetworkAllowedAsync(ct).ConfigureAwait(false);
         var response = await SendSignedJsonRequestOnceAsync(
@@ -435,7 +436,7 @@ public sealed partial class AgentApiClient
             json,
             ct,
             completionOption,
-            deadlineCt, jsonFactory, onPrivacyRedacted, prepareAfterPrivacy).ConfigureAwait(false);
+            deadlineCt, jsonFactory, onPrivacyRedacted, prepareAfterPrivacy, watcherRequestAllowed).ConfigureAwait(false);
         if (response.StatusCode != HttpStatusCode.Unauthorized)
         {
             return response;
@@ -474,7 +475,7 @@ public sealed partial class AgentApiClient
             json,
             ct,
             completionOption,
-            deadlineCt, jsonFactory, onPrivacyRedacted, prepareAfterPrivacy).ConfigureAwait(false);
+            deadlineCt, jsonFactory, onPrivacyRedacted, prepareAfterPrivacy, watcherRequestAllowed).ConfigureAwait(false);
 
         if (_lifecycleState is not null &&
             (retried.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden ||
@@ -578,10 +579,20 @@ public sealed partial class AgentApiClient
         CancellationToken? deadlineCt = null,
         Func<string>? jsonFactory = null,
         Action? onPrivacyRedacted = null,
-        Func<string, string>? prepareAfterPrivacy = null)
+        Func<string, string>? prepareAfterPrivacy = null,
+        Func<bool>? watcherRequestAllowed = null)
     {
         using var req = await BuildSignedJsonRequestAsync(method, path, json, ct, jsonFactory, onPrivacyRedacted, prepareAfterPrivacy).ConfigureAwait(false);
-        return await _http.SendAsync(req, completionOption, deadlineCt ?? ct).ConfigureAwait(false);
+        // Watcher-only recovery check after token refresh, policy and signing, at the last send boundary.
+        if (watcherRequestAllowed is not null && (!watcherRequestAllowed() || ct.IsCancellationRequested))
+            throw new OperationCanceledException("Session watch suspended for recovery.", ct);
+        var response = await _http.SendAsync(req, completionOption, deadlineCt ?? ct).ConfigureAwait(false);
+        if (watcherRequestAllowed is not null && (!watcherRequestAllowed() || ct.IsCancellationRequested))
+        {
+            response.Dispose();
+            throw new OperationCanceledException("Session watch suspended for recovery.", ct);
+        }
+        return response;
     }
 
     private async Task<HttpRequestMessage> BuildSignedJsonRequestAsync(HttpMethod method, string path, string json, CancellationToken ct, Func<string>? jsonFactory = null, Action? onPrivacyRedacted = null, Func<string, string>? prepareAfterPrivacy = null)

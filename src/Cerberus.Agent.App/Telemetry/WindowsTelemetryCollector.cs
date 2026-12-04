@@ -14,6 +14,7 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
     private readonly object _sessionsLock = new();
     private JsonElement? _lastLicensing;
     private JsonElement? _lastPosture;
+    private long _sessionDetailsGeneration;
 
     public WindowsTelemetryCollector()
         : this(WindowsTelemetrySectionCatalog.CreateDefault(publishServiceObservation: false))
@@ -91,6 +92,7 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
         {
             _lastLicensing = licensing.Clone();
             _lastPosture = posture.Clone();
+            _sessionDetailsGeneration++;
         }
     }
 
@@ -98,6 +100,11 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
     {
         lock (_sessionsLock)
             return _lastLicensing is not null && _lastPosture is not null;
+    }
+
+    internal long SessionDetailsGeneration()
+    {
+        lock (_sessionsLock) return _sessionDetailsGeneration;
     }
 
     internal static bool HasSessionDetails(object? section)
@@ -109,6 +116,10 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
     }
 
     internal object ReadLightSessions(CancellationToken ct, IReadOnlyList<SessionsTelemetrySectionCollector.RawSession>? raw = null)
+        => ReadLightSessionsWithGeneration(ct, raw).Section;
+
+    internal (object Section, long Generation) ReadLightSessionsWithGeneration(
+        CancellationToken ct, IReadOnlyList<SessionsTelemetrySectionCollector.RawSession>? raw = null)
     {
         var section = JsonSerializer.SerializeToElement(SessionsTelemetrySectionCollector.Build(raw ?? SessionsNative.Read(ct)));
         var payload = section.EnumerateObject()
@@ -118,7 +129,7 @@ public sealed class WindowsTelemetryCollector : IAgentTelemetryProvider, IAgentT
         {
             if (_lastLicensing is { } licensing) payload["rds_licensing"] = licensing;
             if (_lastPosture is { } posture) payload["rdp_posture"] = posture;
+            return (payload, _sessionDetailsGeneration);
         }
-        return payload;
     }
 }
